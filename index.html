@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SigDoc</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=8">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=12">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <div class="bg" aria-hidden="true"><span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span></div>
@@ -79,7 +79,6 @@
           <input id="sign-name" type="text" autocomplete="off">
           <div class="row"><button id="btn-sign" class="primary">Tandatangani</button></div>
         </div>
-        <div id="sign-error" class="msg error" hidden></div>
         <div id="sign-result" class="card" hidden>
           <h3>Hasil tanda tangan</h3>
           <dl class="kv" id="sign-summary"></dl>
@@ -107,7 +106,6 @@
           </fieldset>
           <div class="row"><button id="btn-verify" class="primary">Verifikasi</button></div>
         </div>
-        <div id="ver-error" class="msg error" hidden></div>
         <div id="ver-result" hidden>
           <div id="stamp" class="stamp" role="status"></div>
           <div class="card">
@@ -140,14 +138,21 @@
           <p>Saat verifikasi, titik (x<sub>1</sub>, y<sub>1</sub>) = u<sub>1</sub>G + u<sub>2</sub>Q dan nilai v = x<sub>1</sub> mod n dihitung di dalam Web Crypto API dan tidak dapat dibaca dari luar; yang dikembalikan hanya hasil perbandingan v = r (benar / salah).</p>
           <p>Waktu penandatanganan berasal dari jam komputer penandatangan. Tanda tangan metadata mencegah pihak lain mengubahnya, tetapi bukti waktu yang benar-benar terpercaya membutuhkan layanan trusted timestamping (RFC 3161).</p>
         </div>
-        <div id="inspect-empty" class="card">Belum ada data</div>
-        <div id="inspect-sign" class="card" hidden></div>
-        <div id="inspect-verify" class="card" hidden></div>
+        <div id="inspect-empty" class="card">Belum ada data. Lakukan penandatanganan atau verifikasi terlebih dahulu.</div>
+        <div id="hist-card" class="card" hidden>
+          <div class="hist-head">
+            <h3>Riwayat inspeksi</h3>
+            <button id="hist-clear" type="button">Hapus riwayat</button>
+          </div>
+          <p id="hist-hint" class="hint"></p>
+          <ul id="hist-list" class="hist"></ul>
+        </div>
+        <div id="inspect-detail" class="card" hidden></div>
       </section>
     </main>
   </div>
-  <div id="toast" class="toast" role="status" hidden></div>
-  <script src="crypto-core.js?v=8"></script>
-  <script src="app.js?v=8"></script>
+  <div id="toast" class="toast" role="status" aria-live="polite" title="Klik untuk menutup"></div>
+  <script src="crypto-core.js?v=12"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>
