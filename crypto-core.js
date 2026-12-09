@@ -119,6 +119,20 @@
     };
   }
 
+  // ---------- metadata yang ikut ditandatangani ----------
+  // Tanda tangan utama hanya menutupi isi dokumen. Agar timestamp, nama dokumen, dan identitas
+  // penandatangan tidak bisa diubah pihak lain, metadata ini ditandatangani terpisah
+  // (metadataSignature) dalam bentuk teks kanonik dengan urutan field yang tetap.
+  function canonicalMetadata(f) {
+    return JSON.stringify([
+      'sigdoc-metadata/v1',
+      f.document.name, f.document.size, f.document.sha256.toLowerCase(),
+      f.timestamp,
+      f.signer.name, f.signer.publicKey.x, f.signer.publicKey.y,
+    ]);
+  }
+  const textBytes = (s) => new TextEncoder().encode(s);
+
   // ---------- tanda tangan ----------
   async function signDocument(fileBytes, privateKey, publicJwk, meta) {
     const digest = await sha256(fileBytes);
@@ -126,7 +140,7 @@
     const sig = new Uint8Array(await subtle().sign(SIGN, privateKey, fileBytes));
     const r = sig.slice(0, 32), s = sig.slice(32, 64);
     const signatureFile = {
-      format: 'sigdoc-detached-signature/v1',
+      format: 'sigdoc-detached-signature/v2',
       algorithm: 'ECDSA',
       curve: 'P-256',
       hash: 'SHA-256',
@@ -135,6 +149,11 @@
       signature: { r: bytesToHex(r), s: bytesToHex(s), base64: bytesToB64(sig) },
       timestamp: new Date().toISOString(),
       signer: { name: meta.signerName, publicKey: publicJwk, fingerprint: await fingerprint(publicJwk) },
+    };
+    const metaSig = new Uint8Array(await subtle().sign(SIGN, privateKey, textBytes(canonicalMetadata(signatureFile))));
+    signatureFile.metadataSignature = {
+      covers: 'document.name, document.size, document.sha256, timestamp, signer.name, signer.publicKey',
+      r: bytesToHex(metaSig.slice(0, 32)), s: bytesToHex(metaSig.slice(32, 64)),
     };
     return { signatureFile, inspect: buildInspect(digest, r, s, publicJwk) };
   }
@@ -156,16 +175,34 @@
     let signatureOk = false;
     try { signatureOk = await subtle().verify(SIGN, publicKey, sig, fileBytes); } catch (e) { signatureOk = false; }
 
+    // cek tanda tangan metadata: 'ok' | 'bad' | 'missing' (berkas versi lama tanpa metadataSignature)
+    let metadataStatus = 'missing';
+    const ms = signatureFile.metadataSignature;
+    if (ms) {
+      metadataStatus = 'bad';
+      try {
+        if (/^[0-9a-f]{64}$/i.test(ms.r || '') && /^[0-9a-f]{64}$/i.test(ms.s || '') &&
+            signatureFile.signer && signatureFile.signer.publicKey &&
+            await subtle().verify(SIGN, publicKey, hexToBytes(ms.r + ms.s), textBytes(canonicalMetadata(signatureFile)))) {
+          metadataStatus = 'ok';
+        }
+      } catch (e) { metadataStatus = 'bad'; }
+    }
+
     const hashMatches = digestHex === expectedHex;
     let reason;
-    if (signatureOk) reason = 'Hash dokumen dan tanda tangan cocok dengan kunci publik yang dipilih.';
+    if (signatureOk && metadataStatus === 'bad') reason = 'Isi dokumen asli, tetapi metadata pada berkas tanda tangan (waktu, nama dokumen, atau identitas penandatangan) telah diubah setelah ditandatangani.';
+    else if (signatureOk && metadataStatus === 'missing') reason = 'Hash dokumen dan tanda tangan cocok dengan kunci publik yang dipilih. Catatan: berkas tanda tangan versi lama ini tidak melindungi metadata (waktu dan nama).';
+    else if (signatureOk) reason = 'Hash dokumen dan tanda tangan cocok dengan kunci publik yang dipilih. Metadata (waktu, nama dokumen, penandatangan) juga utuh.';
     else if (!hashMatches) reason = 'Hash dokumen yang dihitung ulang berbeda dari hash saat ditandatangani: isi dokumen berubah, atau tanda tangan berasal dari dokumen lain.';
     else reason = 'Hash dokumen sama, tetapi tanda tangan tidak cocok dengan kunci publik ini: kunci publik salah atau tanda tangan (r, s) dipalsukan.';
 
     const embedded = signatureFile.signer && signatureFile.signer.publicKey;
     const keyMatchesEmbedded = !!embedded && embedded.x === publicJwk.x && embedded.y === publicJwk.y;
     return {
-      valid: signatureOk,
+      valid: signatureOk && metadataStatus !== 'bad',
+      signatureOk,
+      metadataStatus,
       hashMatches,
       reason,
       digestHex,

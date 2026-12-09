@@ -93,19 +93,58 @@
     saveDir(list); renderDir();
   }
 
+  // ---------- direktori: ekspor / impor ----------
+  // localStorage hanya berlaku di satu browser; ekspor/impor memungkinkan direktori dibagikan ke perangkat lain.
+  $('#btn-dir-export').addEventListener('click', () => {
+    const list = loadDir();
+    if (!list.length) return toast('Direktori masih kosong.');
+    download('direktori-kunci-publik.json', JSON.stringify({ format: 'sigdoc-public-key-directory/v1', keys: list }, null, 2));
+  });
+  $('#btn-dir-import').addEventListener('click', async () => {
+    const f = $('#dir-import-file').files[0];
+    if (!f) return toast('Pilih berkas direktori terlebih dahulu.');
+    try {
+      let data;
+      try { data = JSON.parse(await f.text()); } catch (e) { throw new Error('bukan JSON yang valid'); }
+      const items = Array.isArray(data) ? data : data.keys;
+      if (!Array.isArray(items)) throw new Error('format direktori tidak dikenali');
+      let added = 0;
+      for (const item of items) {
+        try {
+          // validasi ulang setiap kunci dan hitung ulang sidik jarinya, jangan percaya nilai di berkas
+          const { publicJwk } = await C.importPublicKey(JSON.stringify(item.publicKey || item));
+          const fp = await C.fingerprint(publicJwk);
+          const list = loadDir().filter((x) => x.id !== fp);
+          list.push({ id: fp, name: String(item.name || 'Tanpa nama'), publicKey: publicJwk, fingerprint: fp, createdAt: item.createdAt || new Date().toISOString() });
+          saveDir(list); added++;
+        } catch (e) { /* lewati entri yang tidak valid */ }
+      }
+      renderDir();
+      toast(added + ' kunci publik diimpor' + (added < items.length ? ' (' + (items.length - added) + ' dilewati karena tidak valid)' : ''));
+    } catch (e) { toast('Gagal mengimpor direktori: ' + e.message); }
+  });
+
   // ---------- Modul 1: pasangan kunci ----------
-  let keys = null, keyOwner = '';
+  let keys = null, keyOwner = '', privDownloaded = false;
+  window.addEventListener('beforeunload', (ev) => {
+    if (keys && !privDownloaded) { ev.preventDefault(); ev.returnValue = ''; }
+  });
   $('#btn-gen').addEventListener('click', withBusy($('#btn-gen'), async () => {
+    if (keys && !privDownloaded &&
+        !window.confirm('Kunci privat sebelumnya belum diunduh dan akan hilang. Tetap buat pasangan kunci baru?')) return;
     try {
       keys = await C.generateKeyPair();
+      privDownloaded = false;
       keyOwner = $('#owner').value.trim() || 'Tanpa nama';
       $('#gen-fp').textContent = await C.fingerprint(keys.publicJwk);
+      $('#gen-warn').hidden = false;
       $('#gen-result').hidden = false;
     } catch (e) { toast('Gagal membuat kunci: ' + e.message); }
   }));
   const s = () => slug(keyOwner);
-  $('#dl-priv-jwk').addEventListener('click', () => keys && download('kunci-privat-' + s() + '.jwk.json', JSON.stringify(keys.privateJwk, null, 2)));
-  $('#dl-priv-pem').addEventListener('click', () => keys && download('kunci-privat-' + s() + '.pem', keys.privatePem, 'text/plain'));
+  function markPrivDownloaded() { privDownloaded = true; $('#gen-warn').hidden = true; }
+  $('#dl-priv-jwk').addEventListener('click', () => { if (!keys) return; download('kunci-privat-' + s() + '.jwk.json', JSON.stringify(keys.privateJwk, null, 2)); markPrivDownloaded(); });
+  $('#dl-priv-pem').addEventListener('click', () => { if (!keys) return; download('kunci-privat-' + s() + '.pem', keys.privatePem, 'text/plain'); markPrivDownloaded(); });
   $('#dl-pub-jwk').addEventListener('click', () => keys && download('kunci-publik-' + s() + '.jwk.json', JSON.stringify(keys.publicJwk, null, 2)));
   $('#dl-pub-pem').addEventListener('click', () => keys && download('kunci-publik-' + s() + '.pem', keys.publicPem, 'text/plain'));
   $('#btn-publish').addEventListener('click', async () => {
@@ -183,6 +222,11 @@
       else target.appendChild(el('mark', '', a[i]));
     }
   }
+  // memilih sumber kunci otomatis memindahkan radio, agar kunci yang dipakai selalu yang terakhir dipilih
+  const pickKeySrc = (v) => { document.querySelector('input[name="keysrc"][value="' + v + '"]').checked = true; };
+  $('#ver-pubfile').addEventListener('change', () => { if ($('#ver-pubfile').files.length) pickKeySrc('file'); });
+  $('#ver-dir').addEventListener('change', () => pickKeySrc('dir'));
+
   $('#btn-verify').addEventListener('click', withBusy($('#btn-verify'), async () => {
     showError('#ver-error', ''); $('#ver-result').hidden = true;
     const doc = $('#ver-doc').files[0], sigF = $('#ver-sig').files[0];
@@ -208,7 +252,15 @@
       const stamp = $('#stamp');
       stamp.className = 'stamp ' + (res.valid ? 'ok' : 'bad');
       stamp.replaceChildren();
-      stamp.append(res.valid ? 'VALID: Dokumen Asli & Utuh' : 'TIDAK VALID: Dokumen Telah Dimodifikasi / Tanda Tangan Palsu');
+      stamp.append(res.valid ? 'VALID: Dokumen Asli & Utuh'
+        : res.signatureOk ? 'TIDAK VALID: Metadata Tanda Tangan Telah Dimodifikasi'
+        : 'TIDAK VALID: Dokumen Telah Dimodifikasi / Tanda Tangan Palsu');
+      $('#ver-meta').textContent = {
+        ok: 'Utuh (waktu, nama dokumen, dan penandatangan ikut ditandatangani)',
+        bad: 'DIUBAH setelah ditandatangani, atau tidak cocok dengan kunci publik ini',
+        missing: 'Tidak dilindungi (berkas tanda tangan versi lama)',
+      }[res.metadataStatus];
+      $('#ver-time').textContent = sigFile.timestamp || '(tidak ada)';
       fillDiff($('#h-expected'), res.expectedHex, res.digestHex);
       fillDiff($('#h-actual'), res.digestHex, res.expectedHex);
       $('#ver-reason').textContent = res.reason;

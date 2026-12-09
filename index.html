@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SigDoc</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=7">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=8">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div class="bg" aria-hidden="true"><span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span></div>
@@ -40,6 +40,7 @@
 
         <div id="gen-result" class="card" hidden>
           <h3>Sidik jari: <code id="gen-fp"></code></h3>
+          <div id="gen-warn" class="msg error" hidden>Kunci privat belum diunduh. Unduh dan simpan sekarang: kunci ini tidak disimpan oleh aplikasi dan akan hilang jika halaman ditutup.</div>
           <div class="row">
             <button id="dl-priv-jwk">Kunci privat (JWK)</button>
             <button id="dl-priv-pem">Kunci privat (PEM)</button>
@@ -57,6 +58,12 @@
           <label for="import-name">Nama</label>
           <input id="import-name" type="text" autocomplete="off">
           <div class="row"><button id="btn-import">Tambahkan</button></div>
+          <label for="dir-import-file">Bagikan direktori ke perangkat lain</label>
+          <input id="dir-import-file" type="file" accept=".json">
+          <div class="row">
+            <button id="btn-dir-import">Impor direktori</button>
+            <button id="btn-dir-export">Ekspor direktori</button>
+          </div>
         </div>
       </section>
 
@@ -109,6 +116,8 @@
             <dl class="kv">
               <dt>Penandatangan (menurut berkas)</dt><dd id="ver-signer"></dd>
               <dt>Kunci publik yang dipakai</dt><dd id="ver-keycheck"></dd>
+              <dt>Waktu penandatanganan (menurut berkas)</dt><dd id="ver-time"></dd>
+              <dt>Metadata tanda tangan</dt><dd id="ver-meta"></dd>
             </dl>
           </div>
           <div class="card">
@@ -126,6 +135,11 @@
       <!-- MODUL 4 -->
       <section id="p-inspeksi" class="panel" hidden>
         <h2>Inspeksi</h2>
+        <div class="card note">
+          <p>Penandatanganan dan verifikasi dikerjakan <code>crypto.subtle</code>: fungsi ini menghitung SHA-256 dokumen sendiri lalu menjalankan ECDSA. Nilai e di bawah dihitung terpisah atas byte dokumen yang sama, sehingga nilainya identik dengan e yang dipakai di dalam ECDSA.</p>
+          <p>Saat verifikasi, titik (x<sub>1</sub>, y<sub>1</sub>) = u<sub>1</sub>G + u<sub>2</sub>Q dan nilai v = x<sub>1</sub> mod n dihitung di dalam Web Crypto API dan tidak dapat dibaca dari luar; yang dikembalikan hanya hasil perbandingan v = r (benar / salah).</p>
+          <p>Waktu penandatanganan berasal dari jam komputer penandatangan. Tanda tangan metadata mencegah pihak lain mengubahnya, tetapi bukti waktu yang benar-benar terpercaya membutuhkan layanan trusted timestamping (RFC 3161).</p>
+        </div>
         <div id="inspect-empty" class="card">Belum ada data</div>
         <div id="inspect-sign" class="card" hidden></div>
         <div id="inspect-verify" class="card" hidden></div>
@@ -133,7 +147,7 @@
     </main>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
-  <script src="crypto-core.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="crypto-core.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

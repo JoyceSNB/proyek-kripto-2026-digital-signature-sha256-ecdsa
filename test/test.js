@@ -58,5 +58,30 @@ async function verifyWith(keys, bytes, sigFile) {
   // Tambahan: dua tanda tangan atas dokumen sama harus beda (nonce k acak)
   assert.notStrictEqual(signed.signatureFile.signature.base64, s2.signatureFile.signature.base64);
   console.log('Tambahan    (nonce k acak)             -> tanda tangan berbeda tiap kali OK');
+
+  // Tambahan: metadata (timestamp / nama) diubah setelah ditandatangani
+  res = await verifyWith(alice, doc, signed.signatureFile);
+  assert.strictEqual(res.metadataStatus, 'ok');
+  for (const [label, edit] of [
+    ['timestamp', (f) => { f.timestamp = '2020-01-01T00:00:00.000Z'; }],
+    ['nama penandatangan', (f) => { f.signer.name = 'Mallory'; }],
+    ['nama dokumen', (f) => { f.document.name = 'kontrak-palsu.txt'; }],
+  ]) {
+    const forged = JSON.parse(JSON.stringify(signed.signatureFile));
+    edit(forged);
+    res = await verifyWith(alice, doc, forged);
+    assert.strictEqual(res.signatureOk, true);
+    assert.strictEqual(res.metadataStatus, 'bad');
+    assert.strictEqual(res.valid, false);
+  }
+  console.log('Tambahan    (metadata diubah)          -> TIDAK VALID  OK (timestamp, nama, dokumen)');
+
+  // Tambahan: berkas tanda tangan versi lama (tanpa metadataSignature) tetap bisa diverifikasi
+  const legacy = JSON.parse(JSON.stringify(signed.signatureFile));
+  delete legacy.metadataSignature;
+  res = await verifyWith(alice, doc, legacy);
+  assert.strictEqual(res.valid, true);
+  assert.strictEqual(res.metadataStatus, 'missing');
+  console.log('Tambahan    (berkas versi lama)        -> VALID        OK (metadata ditandai tidak dilindungi)');
   console.log('\nSemua pengujian lulus.');
 })().catch((e) => { console.error('GAGAL:', e); process.exit(1); });
