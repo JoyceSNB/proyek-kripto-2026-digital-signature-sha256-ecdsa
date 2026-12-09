@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SigDoc</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=7">
+  <link rel="stylesheet" href="style.css?v=7">
+</head>
+<body>
+  <div class="bg" aria-hidden="true"><span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">S</span>
+      <h1>SigDoc</h1>
+    </div>
+    <button id="menu-toggle" class="menu-btn" type="button" aria-label="Perkecil atau perlebar menu" aria-controls="nav" aria-expanded="true">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="4" width="16" height="2" rx="1"/><rect x="2" y="9" width="16" height="2" rx="1"/><rect x="2" y="14" width="16" height="2" rx="1"/></svg>
+    </button>
+  </header>
+  <div class="shell">
+    <aside class="side" id="sidebar">
+      <nav class="nav" id="nav" aria-label="Modul">
+        <button data-target="p-kunci" aria-current="page" title="Kunci"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg><span class="lbl">Kunci</span></button>
+        <button data-target="p-ttd" aria-current="false" title="Tanda Tangan"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M6 16l10-10 2 2-10 10H6z"/></svg><span class="lbl">Tanda Tangan</span></button>
+        <button data-target="p-verif" aria-current="false" title="Verifikasi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg><span class="lbl">Verifikasi</span></button>
+        <button data-target="p-inspeksi" aria-current="false" title="Inspeksi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><span class="lbl">Inspeksi</span></button>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <!-- MODUL 1 -->
+      <section id="p-kunci" class="panel">
+        <h2>Kunci</h2>
+        <div class="card">
+          <label for="owner">Nama pemilik</label>
+          <input id="owner" type="text" autocomplete="off">
+          <div class="row"><button id="btn-gen" class="primary">Buat pasangan kunci</button></div>
+        </div>
+
+        <div id="gen-result" class="card" hidden>
+          <h3>Sidik jari: <code id="gen-fp"></code></h3>
+          <div class="row">
+            <button id="dl-priv-jwk">Kunci privat (JWK)</button>
+            <button id="dl-priv-pem">Kunci privat (PEM)</button>
+            <button id="dl-pub-jwk">Kunci publik (JWK)</button>
+            <button id="dl-pub-pem">Kunci publik (PEM)</button>
+          </div>
+          <div class="row"><button id="btn-publish" class="primary">Publikasikan ke direktori</button></div>
+        </div>
+
+        <div class="card">
+          <h3>Direktori kunci publik</h3>
+          <ul id="dir-list" class="dir"></ul>
+          <label for="import-pub">Tambah kunci publik (JWK / PEM)</label>
+          <input id="import-pub" type="file" accept=".json,.pem,.pub,.txt">
+          <label for="import-name">Nama</label>
+          <input id="import-name" type="text" autocomplete="off">
+          <div class="row"><button id="btn-import">Tambahkan</button></div>
+        </div>
+      </section>
+
+      <!-- MODUL 2 -->
+      <section id="p-ttd" class="panel" hidden>
+        <h2>Tanda Tangan</h2>
+        <div class="card">
+          <label for="sign-doc">Dokumen</label>
+          <input id="sign-doc" type="file" accept=".pdf,.docx,.txt,image/*">
+          <label for="sign-key">Kunci privat</label>
+          <input id="sign-key" type="file" accept=".json,.pem,.key,.txt">
+          <label for="sign-name">Nama penandatangan</label>
+          <input id="sign-name" type="text" autocomplete="off">
+          <div class="row"><button id="btn-sign" class="primary">Tandatangani</button></div>
+        </div>
+        <div id="sign-error" class="msg error" hidden></div>
+        <div id="sign-result" class="card" hidden>
+          <h3>Hasil tanda tangan</h3>
+          <dl class="kv" id="sign-summary"></dl>
+          <div class="row">
+            <button id="dl-sig" class="primary">Unduh .sig.json</button>
+            <button class="goto" data-go="p-inspeksi">Inspeksi</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODUL 3 -->
+      <section id="p-verif" class="panel" hidden>
+        <h2>Verifikasi</h2>
+        <div class="card">
+          <label for="ver-doc">Dokumen</label>
+          <input id="ver-doc" type="file" accept=".pdf,.docx,.txt,image/*">
+          <label for="ver-sig">Berkas tanda tangan</label>
+          <input id="ver-sig" type="file" accept=".json,.sig">
+          <fieldset>
+            <legend>Kunci publik pengirim</legend>
+            <label class="inline"><input type="radio" name="keysrc" value="dir" checked> Direktori</label>
+            <select id="ver-dir"></select>
+            <label class="inline"><input type="radio" name="keysrc" value="file"> Berkas</label>
+            <input id="ver-pubfile" type="file" accept=".json,.pem,.pub,.txt">
+          </fieldset>
+          <div class="row"><button id="btn-verify" class="primary">Verifikasi</button></div>
+        </div>
+        <div id="ver-error" class="msg error" hidden></div>
+        <div id="ver-result" hidden>
+          <div id="stamp" class="stamp" role="status"></div>
+          <div class="card">
+            <h3>Keterangan</h3>
+            <p id="ver-reason" class="reason"></p>
+            <dl class="kv">
+              <dt>Penandatangan (menurut berkas)</dt><dd id="ver-signer"></dd>
+              <dt>Kunci publik yang dipakai</dt><dd id="ver-keycheck"></dd>
+            </dl>
+          </div>
+          <div class="card">
+            <h3>Perbandingan hash SHA-256</h3>
+            <dl class="kv">
+              <dt>Pada tanda tangan</dt><dd><code id="h-expected"></code></dd>
+              <dt>Dihitung ulang</dt><dd><code id="h-actual"></code></dd>
+              <dt>Hasil</dt><dd id="h-verdict"></dd>
+            </dl>
+            <div class="row"><button class="goto" data-go="p-inspeksi">Inspeksi</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODUL 4 -->
+      <section id="p-inspeksi" class="panel" hidden>
+        <h2>Inspeksi</h2>
+        <div id="inspect-empty" class="card">Belum ada data</div>
+        <div id="inspect-sign" class="card" hidden></div>
+        <div id="inspect-verify" class="card" hidden></div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="crypto-core.js?v=7"></script>
+  <script src="app.js?v=7"></script>
+</body>
+</html>
