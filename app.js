@@ -96,6 +96,20 @@
     if (!list.length) sel.appendChild(new Option('(kosong)', ''));
     list.forEach((k) => sel.appendChild(new Option(k.name + ' (' + k.fingerprint.slice(0, 14) + '...)', k.id)));
   }
+  // sidik jari kini 256 bit penuh: hitung ulang entri lama (128 bit) dan buang duplikat kunci yang sama
+  async function migrateDir() {
+    const list = loadDir();
+    if (!list.length) return;
+    const out = [];
+    for (const k of list) {
+      try {
+        const { publicJwk } = await C.importPublicKey(JSON.stringify(k.publicKey));
+        const fp = await C.fingerprint(publicJwk);
+        if (!out.some((x) => x.id === fp)) out.push({ ...k, id: fp, fingerprint: fp, publicKey: publicJwk });
+      } catch (e) { out.push(k); }
+    }
+    if (JSON.stringify(out) !== JSON.stringify(list)) saveDir(out);
+  }
   function addToDir(name, publicKey, fingerprint) {
     const list = loadDir().filter((x) => x.id !== fingerprint);
     list.push({ id: fingerprint, name, publicKey, fingerprint, createdAt: new Date().toISOString() });
@@ -365,20 +379,30 @@
       const stamp = $('#stamp');
       stamp.className = 'stamp ' + (res.valid ? 'ok' : 'bad');
       stamp.replaceChildren();
-      stamp.append(res.valid ? 'VALID: Dokumen Asli & Utuh'
-        : res.signatureOk ? 'TIDAK VALID: Metadata Tanda Tangan Telah Dimodifikasi'
-        : 'TIDAK VALID: Dokumen Telah Dimodifikasi / Tanda Tangan Palsu');
+      const HEADLINE = {
+        signature: 'TIDAK VALID: Dokumen Telah Dimodifikasi / Tanda Tangan Palsu',
+        record: 'TIDAK VALID: Data Dokumen pada Berkas Tanda Tangan Tidak Sesuai',
+        metadata: 'TIDAK VALID: Metadata Tanda Tangan Dimodifikasi atau Hilang',
+        fingerprint: 'TIDAK VALID: Identitas Penandatangan Tidak Konsisten',
+        identity: 'TIDAK VALID: Identitas Penandatangan Tidak Konsisten',
+      };
+      stamp.append(res.valid ? 'VALID: Dokumen Asli & Utuh' : HEADLINE[res.failure]);
       $('#ver-meta').textContent = {
         ok: 'Utuh (waktu, nama dokumen, dan penandatangan ikut ditandatangani)',
-        bad: 'DIUBAH setelah ditandatangani, atau tidak cocok dengan kunci publik ini',
-        missing: 'Tidak dilindungi (berkas tanda tangan versi lama)',
+        // jika tanda tangan dokumen cocok dengan kunci ini, kuncinya benar sehingga metadata yang gagal berarti diubah;
+        // jika tidak, metadata hanya tidak bisa diverifikasi karena kunci yang dipilih bukan milik penandatangan
+        bad: res.signatureOk
+          ? 'DIUBAH setelah ditandatangani (tidak cocok dengan tanda tangan metadata)'
+          : 'Tidak dapat diverifikasi dengan kunci publik ini',
+        missing: 'HILANG: format v2 mewajibkan tanda tangan metadata (kemungkinan berkas dimodifikasi)',
       }[res.metadataStatus];
       $('#ver-time').textContent = sigFile.timestamp || '(tidak ada)';
       fillDiff($('#h-expected'), res.expectedHex, res.digestHex);
       fillDiff($('#h-actual'), res.digestHex, res.expectedHex);
       $('#ver-reason').textContent = res.reason;
       const signer = sigFile.signer || {};
-      $('#ver-signer').textContent = (signer.name || '(tanpa nama)') + (signer.fingerprint ? ' (' + signer.fingerprint + ')' : '');
+      $('#ver-signer').textContent = (signer.name || '(tanpa nama)') + ' (' + res.embeddedFingerprint + ')' +
+        (res.fingerprintOk ? '' : ' [PERINGATAN: sidik jari yang tertulis di berkas tidak sesuai kuncinya]');
       $('#ver-keycheck').textContent = (await C.fingerprint(publicJwk)) + (res.keyMatchesEmbedded
         ? ': sama dengan kunci penandatangan di berkas tanda tangan'
         : ': BERBEDA dari kunci penandatangan di berkas tanda tangan');
@@ -396,4 +420,5 @@
     }));
   }
   renderDir(); renderInspect();
+  migrateDir().then(renderDir, renderDir);
 })();

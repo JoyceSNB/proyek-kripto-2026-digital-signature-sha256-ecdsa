@@ -12,6 +12,15 @@
   const SIGN = { name: 'ECDSA', hash: 'SHA-256' };       // sign / verify
   const subtle = () => globalThis.crypto.subtle;
 
+  // ---------- format berkas tanda tangan ----------
+  const FORMAT = 'sigdoc-detached-signature/v2';
+  const ENCODING = 'IEEE-P1363 (r||s)';
+  const META_COVERS = 'document.name, document.size, document.sha256, timestamp, signer.name, signer.publicKey';
+  const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+  const B64U32 = /^[A-Za-z0-9_-]{43}$/;   // koordinat 32 byte dalam base64url
+  const isObj = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
+  const isHex64 = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/i.test(v);
+
   // ---------- util encoding ----------
   const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   const hexToBytes = (h) => {
@@ -56,8 +65,10 @@
   const publicPoint = (jwk) =>
     '04' + bytesToHex(b64uToBytes(jwk.x)) + bytesToHex(b64uToBytes(jwk.y));
 
+  // Sidik jari = SHA-256 dari titik Q (04||x||y), ditampilkan penuh 256 bit (64 hex, per 4 karakter).
+  // Selalu dihitung ulang dari kunci publik; nilai yang tertulis di berkas tanda tangan tidak dipercaya.
   async function fingerprint(publicJwk) {
-    const h = bytesToHex(await sha256(hexToBytes(publicPoint(publicJwk)))).slice(0, 32);
+    const h = bytesToHex(await sha256(hexToBytes(publicPoint(publicJwk))));
     return h.match(/.{4}/g).join(':');
   }
 
@@ -71,21 +82,25 @@
     return { privateJwk, publicJwk, privatePem, publicPem };
   }
 
+  // Kunci yang dipakai menandatangani diimpor NON-extractable: CryptoKey-nya tidak bisa diekspor lagi lewat
+  // Web Crypto API. Bagian publik (x, y) diambil dari impor sementara yang extractable, lalu dibuang.
   async function importPrivateKey(text) {
     text = text.trim();
-    let key, jwk;
+    let format, data, dataFinal;
     if (text.startsWith('{')) {
       const j = JSON.parse(text);
       if (!j.d) throw new Error('Berkas ini bukan kunci privat (tidak ada nilai d). Pilih berkas kunci privat.');
-      jwk = { kty: 'EC', crv: j.crv, x: j.x, y: j.y, d: j.d, ext: true, key_ops: ['sign'] };
-      key = await subtle().importKey('jwk', jwk, ALG, true, ['sign']);
+      const base = { kty: 'EC', crv: j.crv, x: j.x, y: j.y, d: j.d, key_ops: ['sign'] };
+      format = 'jwk'; data = { ...base, ext: true }; dataFinal = { ...base, ext: false };
     } else {
       const pem = fromPem(text);
       if (!pem || pem.label !== 'PRIVATE KEY') throw new Error('Format kunci privat tidak dikenali. Gunakan JWK (.json) atau PEM (PRIVATE KEY).');
-      key = await subtle().importKey('pkcs8', pem.bytes, ALG, true, ['sign']);
-      jwk = await subtle().exportKey('jwk', key);
+      format = 'pkcs8'; data = dataFinal = pem.bytes;
     }
-    return { key, publicJwk: cleanPublicJwk(jwk) };
+    const temp = await subtle().importKey(format, data, ALG, true, ['sign']);      // hanya untuk membaca x, y
+    const publicJwk = cleanPublicJwk(await subtle().exportKey('jwk', temp));
+    const key = await subtle().importKey(format, dataFinal, ALG, false, ['sign']);  // kunci penandatangan
+    return { key, publicJwk };
   }
 
   async function importPublicKey(text) {
@@ -140,11 +155,11 @@
     const sig = new Uint8Array(await subtle().sign(SIGN, privateKey, fileBytes));
     const r = sig.slice(0, 32), s = sig.slice(32, 64);
     const signatureFile = {
-      format: 'sigdoc-detached-signature/v2',
+      format: FORMAT,
       algorithm: 'ECDSA',
       curve: 'P-256',
       hash: 'SHA-256',
-      signatureEncoding: 'IEEE-P1363 (r||s)',
+      signatureEncoding: ENCODING,
       document: { name: meta.fileName, size: fileBytes.length, sha256: bytesToHex(digest) },
       signature: { r: bytesToHex(r), s: bytesToHex(s), base64: bytesToB64(sig) },
       timestamp: new Date().toISOString(),
@@ -152,18 +167,40 @@
     };
     const metaSig = new Uint8Array(await subtle().sign(SIGN, privateKey, textBytes(canonicalMetadata(signatureFile))));
     signatureFile.metadataSignature = {
-      covers: 'document.name, document.size, document.sha256, timestamp, signer.name, signer.publicKey',
+      covers: META_COVERS,
       r: bytesToHex(metaSig.slice(0, 32)), s: bytesToHex(metaSig.slice(32, 64)),
     };
     return { signatureFile, inspect: buildInspect(digest, r, s, publicJwk) };
   }
 
   // ---------- verifikasi ----------
+  // Kebijakan: berkas tanda tangan HARUS berformat persis FORMAT (v2). Tidak ada jalur "versi lama".
+  //  - Kesalahan bentuk/konsistensi berkas (format asing, field wajib hilang, base64 != r||s, dst.)
+  //    -> ditolak dengan Error oleh checkSignatureFile().
+  //  - Pemeriksaan isi (tanda tangan, hash, ukuran, metadata, sidik jari, kunci) -> dikembalikan sebagai
+  //    status terpisah, dan SEMUA harus lolos agar valid = true.
   function checkSignatureFile(f) {
-    const ok = f && f.algorithm === 'ECDSA' && f.curve === 'P-256' && f.hash === 'SHA-256' &&
-      f.signature && /^[0-9a-f]{64}$/i.test(f.signature.r || '') && /^[0-9a-f]{64}$/i.test(f.signature.s || '') &&
-      f.document && /^[0-9a-f]{64}$/i.test(f.document.sha256 || '');
-    if (!ok) throw new Error('Berkas tanda tangan tidak valid atau bukan berkas SigDoc (ECDSA P-256 / SHA-256).');
+    const bad = (msg) => { throw new Error('Berkas tanda tangan ditolak: ' + msg); };
+    if (!isObj(f)) bad('isinya bukan objek JSON SigDoc.');
+    if (f.format !== FORMAT) bad('format "' + String(f.format) + '" tidak dikenali (hanya ' + FORMAT + ').');
+    if (f.algorithm !== 'ECDSA' || f.curve !== 'P-256' || f.hash !== 'SHA-256') bad('algoritma harus ECDSA, kurva P-256, dan hash SHA-256.');
+    if (f.signatureEncoding !== ENCODING) bad('signatureEncoding harus "' + ENCODING + '".');
+
+    if (!isObj(f.signature) || !isHex64(f.signature.r) || !isHex64(f.signature.s)) bad('nilai tanda tangan (r, s) tidak lengkap atau bukan hex 256-bit.');
+    if (f.signature.base64 !== bytesToB64(hexToBytes(f.signature.r + f.signature.s))) bad('signature.base64 tidak sama dengan gabungan r || s.');
+
+    if (!isObj(f.document) || typeof f.document.name !== 'string' || !isHex64(f.document.sha256) ||
+        !Number.isSafeInteger(f.document.size) || f.document.size < 0) bad('data dokumen (name, size, sha256) tidak lengkap atau tidak valid.');
+
+    if (typeof f.timestamp !== 'string' || !ISO_TIME.test(f.timestamp) || Number.isNaN(Date.parse(f.timestamp))) bad('timestamp tidak ada atau bukan format ISO 8601 UTC.');
+
+    const sg = f.signer;
+    if (!isObj(sg) || typeof sg.name !== 'string' || typeof sg.fingerprint !== 'string') bad('data penandatangan (name, fingerprint) tidak lengkap.');
+    const k = sg.publicKey;
+    if (!isObj(k) || k.kty !== 'EC' || k.crv !== 'P-256' || !B64U32.test(k.x) || !B64U32.test(k.y)) bad('kunci publik penandatangan bukan JWK EC P-256 yang valid.');
+
+    // metadataSignature BOLEH tidak ada di sini (dilaporkan 'missing' dan menggagalkan verifikasi), tetapi bila ada harus berbentuk benar
+    if (f.metadataSignature !== undefined && (!isObj(f.metadataSignature) || f.metadataSignature.covers !== META_COVERS)) bad('metadataSignature tidak berbentuk benar.');
   }
 
   async function verifyDocument(fileBytes, signatureFile, publicKey, publicJwk) {
@@ -172,43 +209,70 @@
     const digestHex = bytesToHex(digest);
     const expectedHex = signatureFile.document.sha256.toLowerCase();
     const sig = hexToBytes(signatureFile.signature.r + signatureFile.signature.s);
+
+    // 1. tanda tangan ECDSA atas isi dokumen (hash dihitung ulang dari berkas yang diterima)
     let signatureOk = false;
     try { signatureOk = await subtle().verify(SIGN, publicKey, sig, fileBytes); } catch (e) { signatureOk = false; }
 
-    // cek tanda tangan metadata: 'ok' | 'bad' | 'missing' (berkas versi lama tanpa metadataSignature)
+    // 2. hash dan ukuran yang tercatat harus sama dengan dokumen yang benar-benar diperiksa
+    const hashMatches = digestHex === expectedHex;
+    const sizeMatches = signatureFile.document.size === fileBytes.length;
+
+    // 3. tanda tangan metadata: 'ok' | 'bad' | 'missing' (v2 WAJIB punya; 'missing' = dugaan downgrade, tidak pernah valid)
     let metadataStatus = 'missing';
     const ms = signatureFile.metadataSignature;
-    if (ms) {
+    if (ms !== undefined) {
       metadataStatus = 'bad';
       try {
-        if (/^[0-9a-f]{64}$/i.test(ms.r || '') && /^[0-9a-f]{64}$/i.test(ms.s || '') &&
-            signatureFile.signer && signatureFile.signer.publicKey &&
+        if (isHex64(ms.r) && isHex64(ms.s) &&
             await subtle().verify(SIGN, publicKey, hexToBytes(ms.r + ms.s), textBytes(canonicalMetadata(signatureFile)))) {
           metadataStatus = 'ok';
         }
       } catch (e) { metadataStatus = 'bad'; }
     }
 
-    const hashMatches = digestHex === expectedHex;
-    let reason;
-    if (signatureOk && metadataStatus === 'bad') reason = 'Isi dokumen asli, tetapi metadata pada berkas tanda tangan (waktu, nama dokumen, atau identitas penandatangan) telah diubah setelah ditandatangani.';
-    else if (signatureOk && metadataStatus === 'missing') reason = 'Hash dokumen dan tanda tangan cocok dengan kunci publik yang dipilih. Catatan: berkas tanda tangan versi lama ini tidak melindungi metadata (waktu dan nama).';
-    else if (signatureOk) reason = 'Hash dokumen dan tanda tangan cocok dengan kunci publik yang dipilih. Metadata (waktu, nama dokumen, penandatangan) juga utuh.';
-    else if (!hashMatches) reason = 'Hash dokumen yang dihitung ulang berbeda dari hash saat ditandatangani: isi dokumen berubah, atau tanda tangan berasal dari dokumen lain.';
-    else reason = 'Hash dokumen sama, tetapi tanda tangan tidak cocok dengan kunci publik ini: kunci publik salah atau tanda tangan (r, s) dipalsukan.';
+    // 4. identitas: sidik jari dihitung ulang dari kunci publik di berkas (bukan dipercaya dari field),
+    //    dan kunci itu harus sama dengan kunci publik yang dipilih untuk verifikasi
+    const embedded = signatureFile.signer.publicKey;
+    const embeddedFingerprint = await fingerprint(embedded);
+    const recorded = signatureFile.signer.fingerprint.replace(/:/g, '').toLowerCase();
+    // berkas buatan versi sebelumnya mencatat 128 bit pertama (32 hex); keduanya diterima asal cocok awalan hasil hitung ulang
+    const fingerprintOk = (recorded.length === 64 || recorded.length === 32) && embeddedFingerprint.replace(/:/g, '').startsWith(recorded);
+    const keyMatchesEmbedded = publicPoint(embedded) === publicPoint(publicJwk);
 
-    const embedded = signatureFile.signer && signatureFile.signer.publicKey;
-    const keyMatchesEmbedded = !!embedded && embedded.x === publicJwk.x && embedded.y === publicJwk.y;
+    const valid = signatureOk && hashMatches && sizeMatches && metadataStatus === 'ok' && fingerprintOk && keyMatchesEmbedded;
+
+    // alasan ditentukan dari kombinasi SEMUA pemeriksaan (urutan prioritas), bukan hanya signatureOk
+    let failure = null, reason;
+    if (!signatureOk) {
+      failure = 'signature';
+      reason = !hashMatches
+        ? 'Hash dokumen yang dihitung ulang berbeda dari hash saat ditandatangani: isi dokumen berubah, atau tanda tangan berasal dari dokumen lain.'
+        : 'Hash dokumen sama, tetapi tanda tangan tidak cocok dengan kunci publik ini: kunci publik salah atau tanda tangan (r, s) dipalsukan.';
+    } else if (!hashMatches || !sizeMatches) {
+      failure = 'record';
+      reason = 'Tanda tangan cocok dengan isi dokumen, tetapi ' + (!hashMatches ? 'hash SHA-256' : 'ukuran dokumen') +
+        ' yang tercatat di berkas tanda tangan berbeda dari dokumen yang diperiksa: berkas tanda tangan telah dimodifikasi.';
+    } else if (metadataStatus === 'missing') {
+      failure = 'metadata';
+      reason = 'Isi dokumen cocok dengan tanda tangan, tetapi tanda tangan metadata (metadataSignature) tidak ada. Format v2 mewajibkannya, sehingga waktu, nama dokumen, dan identitas penandatangan tidak terjamin (kemungkinan berkas diturunkan ke bentuk tanpa perlindungan).';
+    } else if (metadataStatus === 'bad') {
+      failure = 'metadata';
+      reason = 'Isi dokumen asli, tetapi metadata pada berkas tanda tangan (waktu, nama dokumen, atau identitas penandatangan) telah diubah setelah ditandatangani.';
+    } else if (!fingerprintOk) {
+      failure = 'fingerprint';
+      reason = 'Sidik jari penandatangan yang tertulis di berkas tidak sesuai dengan kunci publik yang tercantum di berkas itu.';
+    } else if (!keyMatchesEmbedded) {
+      failure = 'identity';
+      reason = 'Kunci publik yang dipilih berbeda dari kunci publik penandatangan yang tercantum di berkas tanda tangan, sehingga identitas penandatangan tidak konsisten.';
+    } else {
+      reason = 'Hash dokumen, tanda tangan, metadata (waktu, nama dokumen, penandatangan), dan identitas kunci semuanya konsisten dengan kunci publik yang dipilih.';
+    }
+
     return {
-      valid: signatureOk && metadataStatus !== 'bad',
-      signatureOk,
-      metadataStatus,
-      hashMatches,
-      reason,
-      digestHex,
-      expectedHex,
+      valid, failure, signatureOk, hashMatches, sizeMatches, metadataStatus, fingerprintOk, keyMatchesEmbedded,
+      embeddedFingerprint, reason, digestHex, expectedHex,
       bitsDifferent: bitDifference(digestHex, expectedHex),
-      keyMatchesEmbedded,
       inspect: buildInspect(digest, sig.slice(0, 32), sig.slice(32, 64), publicJwk),
     };
   }
